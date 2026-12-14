@@ -3,9 +3,9 @@ requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "docsorter"
-version = "0.1.0"
-description = "Automated document processing: extract, classify, rename and organize documents with a free local AI model."
+name = "docuflow"
+version = "0.2.0"
+description = "DocuFlow AI: read, classify, review, rename and organize accounting documents with a free local AI model."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -13,11 +13,14 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
-    "jinja2>=3.1",
-    "pydantic>=2.7",
+        "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "httpx>=0.27",
-    "pypdf>=5.0",
+    "sqlalchemy>=2.0.30",
+    "alembic>=1.13",
+    "pypdfium2>=4.30",
+    "opencv-python-headless>=4.10",
+    "numpy>=1.26",
     "python-docx>=1.1",
     "pillow>=10.4",
     "pytesseract>=0.3.10",
@@ -28,13 +31,13 @@ claude = ["anthropic>=0.70"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
-docsorter = "docsorter.cli:main"
+docuflow = "docuflow.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-docsorter = ["web/templates/*.html", "web/static/*"]
+docuflow = ["db/migrations/*.py", "db/migrations/*.mako", "db/migrations/versions/*.py", "web/static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -51,3 +54,4 @@ ignore = ["S101"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
 "scripts/*" = ["S"]
+"src/docuflow/db/migrations/*" = ["E501", "I"]
