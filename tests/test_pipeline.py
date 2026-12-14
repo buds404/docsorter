@@ -1,107 +1,276 @@
-import shutil
+"""The full workflow: upload validation, duplicates, processing, review, approval,
+folder organization, error handling and the database records behind it."""
+
 from pathlib import Path
 
 import pytest
+from conftest import process
+from sqlalchemy import select
 
-from docsorter.classifiers import ClassifierUnavailable
-from docsorter.extract import UnsupportedFileError
-from docsorter.models import Classification, DocType
-from docsorter.pipeline import FileTooLargeError, Pipeline
-
-
-def copy(src: Path, tmp_path: Path) -> Path:
-    dst = tmp_path / src.name
-    shutil.copyfile(src, dst)
-    return dst
-
-
-def test_end_to_end_invoice(pipeline, samples, settings, tmp_path):
-    result = pipeline.process(copy(samples["invoice_acme.pdf"], tmp_path))
-    doc = result.document
-    assert doc["status"] == "organized"
-    assert doc["doc_type"] == "invoice"
-    assert doc["stored_path"].startswith("Invoices/2026/11/2026-11-28_Invoice_")
-    assert (settings.output / doc["stored_path"]).is_file()
+from docuflow.classifiers.base import ClassifierUnavailable
+from docuflow.config import Settings
+from docuflow.db import Document, DocumentStatus, ProcessingEvent
+from docuflow.errors import (
+    DuplicateFileError,
+    FieldValidationError,
+    FileTooLargeError,
+    InvalidStateError,
+)
+from docuflow.extract import UnsupportedFileError
+from docuflow.pipeline import Pipeline
+from docuflow.queries import DocumentQuery, list_documents, stats
 
 
-def test_keeps_original_by_default(pipeline, samples, tmp_path):
-    src = copy(samples["receipt_coffee.pdf"], tmp_path)
-    pipeline.process(src)
-    assert src.exists()
+def get(pipeline: Pipeline, doc_id: int) -> Document:
+    with pipeline.db.session() as session:
+        doc = session.get(Document, doc_id)
+        assert doc is not None
+        _ = doc.fields, doc.events  # load before the session closes
+        return doc
 
 
-def test_duplicates_are_skipped(pipeline, samples, tmp_path):
-    src = copy(samples["receipt_coffee.pdf"], tmp_path)
-    first = pipeline.process(src)
-    second = pipeline.process(src)
-    assert second.duplicate and second.document["id"] == first.document["id"]
-    assert pipeline.db.stats()["total"] == 1
+# ---------------------------------------------------------------- upload
 
 
-def test_unknown_goes_to_review_and_can_be_approved(pipeline, samples, settings, tmp_path):
-    doc = pipeline.process(copy(samples["meeting_notes.txt"], tmp_path)).document
-    assert doc["status"] == "needs_review"
-    assert doc["stored_path"].startswith("Needs_Review/")
-
-    approved = pipeline.approve(doc["id"], DocType.CONTRACT)
-    assert approved["status"] == "organized"
-    assert approved["stored_path"].startswith("Contracts/")
-    assert (settings.output / approved["stored_path"]).is_file()
-    assert not (settings.output / doc["stored_path"]).exists()
-
-
-def test_id_document_fields_are_minimal(pipeline, samples, tmp_path):
-    from docsorter.extract import ocr_available
-
-    if not ocr_available():
-        pytest.skip("Tesseract is not installed")
-    doc = pipeline.process(copy(samples["passport_scan.png"], tmp_path)).document
-    assert doc["doc_type"] == "id_document"
-    assert doc["fields"]["party"] is None and doc["fields"]["reference"] is None
-    assert "SAMPLE" not in doc["stored_path"]
+def test_upload_keeps_the_original_untouched(pipeline, copy_of):
+    original = copy_of("invoice_abc_trading.pdf")
+    before = original.read_bytes()
+    doc_id = process(pipeline, original)
+    assert original.read_bytes() == before  # not renamed, moved or changed
+    doc = get(pipeline, doc_id)
+    assert doc.status == DocumentStatus.NEEDS_REVIEW  # never filed without a review
+    assert doc.final_path is None
+    staged = pipeline.staging.absolute(doc.staged_path)
+    assert staged.read_bytes() == before and staged.name != original.name
 
 
-def test_rejects_unsupported_and_large_files(pipeline, settings, tmp_path):
-    exe = tmp_path / "x.pdf"
+def test_too_large_and_empty_files_are_rejected(settings, tmp_path, copy_of):
+    pipeline = Pipeline(settings.model_copy(update={"max_file_mb": 1}))
+    big = tmp_path / "big.txt"
+    big.write_text("x" * (1024 * 1024 + 1))
+    with pytest.raises(FileTooLargeError):
+        pipeline.ingest(big)
+    empty = tmp_path / "empty.pdf"
+    empty.write_bytes(b"")
+    with pytest.raises(UnsupportedFileError, match="empty"):
+        pipeline.ingest(empty)
+
+
+def test_disguised_and_corrupt_files_are_rejected(pipeline, tmp_path):
+    exe = tmp_path / "invoice.pdf"
     exe.write_bytes(b"MZ\x90\x00" + b"\x00" * 64)
     with pytest.raises(UnsupportedFileError):
-        pipeline.process(exe)
-
-    big = tmp_path / "big.txt"
-    big.write_bytes(b"a" * (settings.max_file_bytes + 1))
-    with pytest.raises(FileTooLargeError):
-        pipeline.process(big)
-
-
-def test_corrupt_pdf_is_logged_as_failed(pipeline, tmp_path):
-    bad = tmp_path / "broken.pdf"
-    bad.write_bytes(b"%PDF-1.7\n this is not really a pdf")
-    doc = pipeline.process(bad).document
-    assert doc["status"] in {"failed", "needs_review"}
+        pipeline.ingest(exe)
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.4 not really a pdf")
+    with pytest.raises(UnsupportedFileError, match="damaged"):
+        pipeline.ingest(broken)
+    with pipeline.db.session() as session:
+        assert session.scalar(select(Document.id)) is None  # nothing was stored
 
 
-class FakeAI:
-    name = "fake"
-
-    def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
-        self.calls = 0
-
-    def classify(self, text: str) -> Classification:
-        self.calls += 1
-        if self.fail:
-            raise ClassifierUnavailable("down")
-        return Classification(doc_type=DocType.RESUME, confidence=0.99, provider="fake")
+def test_duplicates_are_detected_by_content(pipeline, copy_of, tmp_path):
+    first = process(pipeline, copy_of("invoice_abc_trading.pdf"))
+    renamed = tmp_path / "copy with another name.pdf"
+    renamed.write_bytes(copy_of("invoice_abc_trading.pdf").read_bytes())
+    with pytest.raises(DuplicateFileError) as info:
+        pipeline.ingest(renamed)
+    assert info.value.existing_id == first
 
 
-def test_ai_provider_is_used_first(settings, samples, tmp_path):
-    ai = FakeAI()
-    pipeline = Pipeline(settings, chain=[ai])
-    doc = pipeline.process(copy(samples["invoice_acme.pdf"], tmp_path)).document
-    assert ai.calls == 1 and doc["provider"] == "fake" and doc["doc_type"] == "resume"
+def test_rejected_document_can_be_uploaded_again(pipeline, copy_of):
+    doc_id = process(pipeline, copy_of("receipt_sunrise_mart.png"))
+    pipeline.reject(doc_id, "Wrong client")
+    assert get(pipeline, doc_id).staged_path is None
+    again = pipeline.ingest(copy_of("receipt_sunrise_mart.png"))
+    assert again.requeued and again.document_id == doc_id
+    pipeline.process(doc_id)
+    assert get(pipeline, doc_id).status == DocumentStatus.NEEDS_REVIEW
 
 
-def test_falls_back_to_rules_when_ai_is_down(settings, samples, tmp_path):
-    pipeline = Pipeline(settings, chain=[FakeAI(fail=True)])
-    doc = pipeline.process(copy(samples["invoice_acme.pdf"], tmp_path)).document
-    assert doc["provider"] == "rules" and doc["doc_type"] == "invoice"
+# ------------------------------------------------------- review and filing
+
+
+def test_approve_files_with_standard_name_and_folder(pipeline, copy_of, settings):
+    doc_id = process(pipeline, copy_of("invoice_abc_trading.pdf"))
+    doc = get(pipeline, doc_id)
+    assert doc.proposed_filename == "Invoice_ABCTrading_2026-11-28.pdf"
+    assert doc.proposed_folder == "Invoices/2026/November"
+    pipeline.approve(doc_id)
+    doc = get(pipeline, doc_id)
+    assert doc.status == DocumentStatus.APPROVED
+    assert doc.final_path == "Invoices/2026/November/Invoice_ABCTrading_2026-11-28.pdf"
+    assert (settings.output / doc.final_path).is_file()
+    assert doc.staged_path is None
+    assert [e.kind for e in doc.events] == ["uploaded", "classified", "approved"]
+
+
+def test_same_name_is_never_overwritten(pipeline, tmp_path):
+    from docuflow.samples import _write_pdf
+
+    paths = []
+    for n in (1, 2):
+        path = tmp_path / f"inv{n}.pdf"
+        _write_pdf(path, f"ABC Trading Co.\nINVOICE\nInvoice No: {n}\nInvoice Date: 2026-11-28")
+        paths.append(path)
+    ids = [process(pipeline, p) for p in paths]
+    for doc_id in ids:
+        pipeline.approve(doc_id)
+    finals = sorted(Path(get(pipeline, i).final_path).name for i in ids)
+    assert finals == ["Invoice_ABCTrading_2026-11-28.pdf", "Invoice_ABCTrading_2026-11-28_2.pdf"]
+
+
+def test_reviewer_corrections(pipeline, copy_of):
+    doc_id = process(pipeline, copy_of("invoice_abc_trading.pdf"))
+    pipeline.update(
+        doc_id, fields={"vendor_name": "ABC Trading Corporation", "due_date": "Jan 15, 2027"}
+    )
+    doc = get(pipeline, doc_id)
+    fields = {f.key: f for f in doc.fields}
+    assert fields["due_date"].value == "2027-01-15"  # normalized
+    assert fields["due_date"].edited and fields["due_date"].original_value == "2026-12-28"
+    assert doc.proposed_filename == "Invoice_ABCTrading_2026-11-28.pdf"  # "Corporation" dropped
+
+    pipeline.update(doc_id, filename="Client X - November.pdf")
+    assert get(pipeline, doc_id).proposed_filename == "Client X - November.pdf"
+    pipeline.update(doc_id, fields={"vendor_name": "Other Vendor"})
+    assert get(pipeline, doc_id).proposed_filename == "Client X - November.pdf"  # kept
+    pipeline.update(doc_id, filename="")
+    assert get(pipeline, doc_id).proposed_filename == "Invoice_OtherVendor_2026-11-28.pdf"
+
+    with pytest.raises(FieldValidationError) as info:
+        pipeline.update(doc_id, fields={"invoice_date": "someday", "po_number": "1"})
+    assert set(info.value.errors) == {"invoice_date", "po_number"}
+
+
+def test_changing_category_keeps_shared_values(pipeline, copy_of):
+    doc_id = process(pipeline, copy_of("invoice_abc_trading.pdf"))
+    pipeline.update(doc_id, category="purchase_order")
+    doc = get(pipeline, doc_id)
+    fields = {f.key: f.value for f in doc.fields}
+    assert doc.category == "purchase_order"
+    assert set(fields) == {"supplier_name", "po_number", "order_date", "total_amount", "currency"}
+    assert fields["total_amount"] == "560.00"
+    assert doc.proposed_folder.startswith("Purchase Orders")
+
+
+def test_only_reviewable_documents_change(pipeline, copy_of):
+    doc_id = process(pipeline, copy_of("invoice_abc_trading.pdf"))
+    pipeline.approve(doc_id)
+    with pytest.raises(InvalidStateError):
+        pipeline.update(doc_id, fields={"vendor_name": "x"})
+    with pytest.raises(InvalidStateError):
+        pipeline.approve(doc_id)
+    with pytest.raises(InvalidStateError):
+        pipeline.reject(doc_id)
+
+
+# ------------------------------------------------------- reliability
+
+
+def test_unreadable_document_fails_without_stopping_the_batch(pipeline, tmp_path, copy_of):
+    blank = tmp_path / "blank.txt"
+    blank.write_text("    \n   ")
+    bad = process(pipeline, blank)
+    good = process(pipeline, copy_of("purchase_order_xyz.pdf"))
+    assert get(pipeline, bad).status == DocumentStatus.FAILED
+    assert "No readable text" in get(pipeline, bad).error
+    assert get(pipeline, good).status == DocumentStatus.NEEDS_REVIEW
+
+
+def test_failed_document_can_be_retried(pipeline, tmp_path):
+    path = tmp_path / "later.txt"
+    path.write_text("   ")
+    doc_id = process(pipeline, path)
+    staged = pipeline.staging.absolute(get(pipeline, doc_id).staged_path)
+    staged.write_text("INVOICE\nInvoice No: 77\nTotal Due: 5.00 USD")  # e.g. OCR now installed
+    pipeline.retry(doc_id)
+    pipeline.process(doc_id)
+    assert get(pipeline, doc_id).category == "invoice"
+
+
+class Broken:
+    name = "broken"
+
+    def classify(self, text):  # type: ignore[no-untyped-def]
+        raise ClassifierUnavailable("AI is down")
+
+
+class Crashing:
+    name = "crashing"
+
+    def classify(self, text):  # type: ignore[no-untyped-def]
+        raise RuntimeError("unexpected")
+
+
+def test_ai_errors_fall_back_to_rules(settings, copy_of):
+    pipeline = Pipeline(settings, chain=[Broken(), Crashing()])
+    doc = get(pipeline, process(pipeline, copy_of("purchase_order_xyz.pdf")))
+    assert doc.category == "purchase_order" and doc.provider == "rules"
+
+
+def test_auto_approve_only_files_confident_results(settings, copy_of):
+    pipeline = Pipeline(settings.model_copy(update={"auto_approve": True}))
+    confident = get(pipeline, process(pipeline, copy_of("purchase_order_xyz.pdf")))
+    unsure = get(pipeline, process(pipeline, copy_of("meeting_notes.txt")))
+    assert confident.status == DocumentStatus.APPROVED and confident.auto_approved
+    assert unsure.status == DocumentStatus.NEEDS_REVIEW and unsure.low_confidence
+
+
+def test_stuck_documents_are_resumed(pipeline, copy_of):
+    doc_id = pipeline.ingest(copy_of("invoice_abc_trading.pdf")).document_id
+    assert pipeline.pending_ids() == [doc_id]
+    pipeline.process(doc_id)
+    pipeline.process(doc_id)  # a second call is a no-op, never processes twice
+    with pipeline.db.session() as session:
+        kinds = session.scalars(
+            select(ProcessingEvent.kind).where(ProcessingEvent.document_id == doc_id)
+        )
+        assert list(kinds).count("classified") == 1
+
+
+# ------------------------------------------------------- database queries
+
+
+def test_search_filter_sort_and_stats(pipeline, samples, copy_of):
+    ids = {name: process(pipeline, copy_of(name)) for name in samples}
+    pipeline.approve(ids["purchase_order_xyz.pdf"])
+    pipeline.reject(ids["meeting_notes.txt"])
+    with pipeline.db.session() as session:
+        found, total = list_documents(session, DocumentQuery(q="po1024"))
+        assert total == 1 and found[0].id == ids["purchase_order_xyz.pdf"]
+        found, _ = list_documents(session, DocumentQuery(q="client payment"))  # page text
+        assert [d.id for d in found] == [ids["bank_statement_bayview.pdf"]]
+        found, total = list_documents(session, DocumentQuery(category="invoice"))
+        assert total == 2
+        found, _ = list_documents(
+            session, DocumentQuery(statuses=["needs_review"], sort="total_amount", order="desc")
+        )
+        amounts = [d.total_amount for d in found if d.total_amount is not None]
+        assert amounts == sorted(amounts, reverse=True)
+        found, total = list_documents(session, DocumentQuery(q="100%_\\"))  # wildcards escaped
+        assert total == 0
+        numbers = stats(session)
+    assert numbers["total"] == 7
+    assert numbers["approved"] == 1 and numbers["rejected"] == 1
+    assert numbers["needs_review"] == 5
+    invoices = next(c for c in numbers["by_category"] if c["key"] == "invoice")
+    assert invoices["total"] == 2
+
+
+def test_postgres_ready_schema_uses_portable_types():
+    from docuflow.db import Base
+
+    for table in Base.metadata.tables.values():
+        for column in table.columns:
+            assert column.type.__class__.__name__ in {
+                "Integer", "String", "Text", "Boolean", "Float", "Numeric", "Date",
+                "DateTime", "JSON",
+            }, (table.name, column.name)  # fmt: skip
+
+
+def test_database_url_setting(tmp_path):
+    settings = Settings(data_dir=tmp_path, _env_file=None)
+    assert settings.db_url == f"sqlite:///{(tmp_path / 'docuflow.db').resolve()}"
+    custom = Settings(data_dir=tmp_path, database_url="postgresql+psycopg://u@h/db", _env_file=None)
+    assert custom.db_url.startswith("postgresql")

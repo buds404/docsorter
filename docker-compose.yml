@@ -1,48 +1,42 @@
-# Starts DocSorter plus a free local AI model (Ollama).
+# Starts DocuFlow AI plus a free local AI model (Ollama).
 #   docker compose up -d
 #   docker compose exec ollama ollama pull llama3.2     # one-time model download
 # Then open http://localhost:8000
+x-docuflow: &docuflow
+  build: .
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DOCUFLOW_OLLAMA_URL: http://ollama:11434
+  volumes:
+    - ./data:/data
+  depends_on:
+    - ollama
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  restart: unless-stopped
+
 services:
   app:
-    build: .
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      DOCSORTER_OLLAMA_URL: http://ollama:11434
+    <<: *docuflow
     ports:
       - "127.0.0.1:8000:8000"   # only reachable from this computer
-    volumes:
-      - ./data:/data
-    depends_on:
-      - ollama
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    cap_drop: [ALL]
-    restart: unless-stopped
 
   watcher:
-    build: .
-    command: ["docsorter", "watch"]
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      DOCSORTER_OLLAMA_URL: http://ollama:11434
-    volumes:
-      - ./data:/data
-    depends_on:
-      - ollama
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    cap_drop: [ALL]
-    restart: unless-stopped
+    <<: *docuflow
+    command: ["docuflow", "watch"]
+    # The watcher has no web server, so the image's default health check would always
+    # fail. It writes a heartbeat after every scan instead; this checks that it is recent.
+    healthcheck:
+      test: ["CMD", "docuflow", "health", "--watcher"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
 
   ollama:
     image: ollama/ollama:latest

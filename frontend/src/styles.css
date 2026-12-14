@@ -1,0 +1,103 @@
+@import "tailwindcss";
+@import "@fontsource-variable/ibm-plex-sans";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+/*
+  DocuFlow AI design tokens.
+  Neutral, paper-like surfaces, one blue accent, and muted status colours. Numbers use
+  tabular figures so amounts line up in tables.
+*/
+@theme {
+  --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  --color-canvas: #f6f6f4;
+  --color-surface: #ffffff;
+  --color-subtle: #fafaf9;
+  --color-line: #e7e5e1;
+  --color-line-strong: #d6d3cd;
+  --color-ink: #1c1b19;
+  --color-ink-2: #4a4843;
+  --color-ink-3: #7a776f;
+  --color-ink-4: #a8a49b;
+
+  --color-brand-50: #f1f4fd;
+  --color-brand-100: #e2e9fb;
+  --color-brand-200: #c6d3f6;
+  --color-brand-300: #9cb2ee;
+  --color-brand-400: #6b89e1;
+  --color-brand-500: #4566d4;
+  --color-brand-600: #2f4fbf;
+  --color-brand-700: #27419c;
+  --color-brand-800: #24387f;
+  --color-brand-900: #213166;
+
+  --color-review: #b45309;
+  --color-review-bg: #fdf6e7;
+  --color-review-line: #f3dfb3;
+  --color-ok: #15803d;
+  --color-ok-bg: #effaf2;
+  --color-ok-line: #c6ebd1;
+  --color-bad: #b42318;
+  --color-bad-bg: #fdf1f0;
+  --color-bad-line: #f5cfcb;
+
+  --shadow-card: 0 1px 2px rgb(28 27 25 / 0.04), 0 0 0 1px rgb(28 27 25 / 0.05);
+  --shadow-pop: 0 12px 32px -8px rgb(28 27 25 / 0.18), 0 0 0 1px rgb(28 27 25 / 0.06);
+
+  --animate-fade-in: fade-in 160ms ease-out;
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+@layer base {
+  html {
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply bg-canvas text-ink font-sans;
+    font-feature-settings: "ss02";
+  }
+  ::selection {
+    @apply bg-brand-200;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-500;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply tracking-[-0.01em];
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+mark {
+  @apply rounded-[3px] bg-amber-200/70 px-0.5 text-ink;
+}
+
+.select-chevron {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237a776f' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px;
+}
