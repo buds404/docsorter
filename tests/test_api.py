@@ -167,4 +167,5 @@ def test_api_docs_and_spa_fallback(client):
     assert client.get("/api/docs").status_code == 200
     assert client.get("/api/openapi.json").json()["info"]["title"] == "DocuFlow AI"
     assert client.get("/review/12").status_code == 200  # served by the web app
+    assert client.head("/review/12").status_code == 200
     assert client.get("/api/nope").status_code == 404

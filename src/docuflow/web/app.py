@@ -221,7 +221,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
     if (FRONTEND / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def spa(path: str) -> Response:
         if path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not found")

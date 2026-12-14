@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  backend:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install Tesseract
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-osd
       - name: Install
         run: pip install -e ".[dev,claude]"
       - name: Lint
@@ -28,15 +28,37 @@ jobs:
       - name: Test
         run: pytest
 
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Build image
-        run: docker build -t docsorter:ci .
+        run: docker build -t docuflow:ci .
       - name: Smoke test
         run: |
-          docker run -d --name ds -p 127.0.0.1:8000:8000 -e DOCSORTER_PROVIDERS=rules docsorter:ci
-          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8000/api/health && break; sleep 1; done
-          docker exec ds sh -c 'docsorter samples /data/inbox && docsorter process /data/inbox'
-          docker rm -f ds
+          docker run -d --name df -p 127.0.0.1:8000:8000 -e DOCUFLOW_PROVIDERS=rules docuflow:ci
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/api/health && break; sleep 1; done
+          curl -fs http://127.0.0.1:8000/ | grep -q '<div id="root">'
+          docker exec df sh -c 'docuflow samples /data/inbox && docuflow process /data/inbox'
+          docker exec df docuflow health
+          docker rm -f df
