@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <meta name="token-required" content="{{ 'true' if token_required else 'false' }}">
+  <title>DocSorter</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>DocSorter</h1>
+      <p class="muted">Automated document processing · v{{ version }} · AI chain: {{ providers | join(" → ") }}</p>
+    </div>
+    {% if token_required %}
+    <label class="token">API token <input id="api-token" type="password" autocomplete="off"></label>
+    {% endif %}
+  </header>
+
+  <main>
+    <section class="tiles" aria-label="Summary">
+      <div class="tile"><span class="label">Processed</span><span id="stat-total" class="value">–</span></div>
+      <div class="tile"><span class="label">Organized</span><span id="stat-organized" class="value">–</span></div>
+      <div class="tile"><span class="label">Needs review</span><span id="stat-review" class="value">–</span></div>
+      <div class="tile"><span class="label">Avg. confidence</span><span id="stat-confidence" class="value">–</span></div>
+    </section>
+
+    <section class="card">
+      <h2>Upload documents</h2>
+      <label id="dropzone" class="dropzone" for="file-input">
+        <strong>Drop files here</strong> or click to choose
+        <span class="muted">PDF, DOCX, PNG, JPG, TIFF or TXT</span>
+      </label>
+      <input id="file-input" type="file" multiple hidden
+             accept=".pdf,.docx,.png,.jpg,.jpeg,.tif,.tiff,.txt">
+      <ul id="upload-log" class="log"></ul>
+    </section>
+
+    <section class="card">
+      <h2>By document type</h2>
+      <div id="type-bars" class="bars"></div>
+    </section>
+
+    <section class="card">
+      <h2>Needs review</h2>
+      <p class="muted">Low-confidence or unrecognized files. Pick the right type to file them.</p>
+      <table>
+        <thead><tr><th>File</th><th>Guess</th><th>Confidence</th><th>Set type</th></tr></thead>
+        <tbody id="review-body"></tbody>
+      </table>
+      <template id="doc-types">{% for t in doc_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</template>
+    </section>
+
+    <section class="card">
+      <h2>Recent documents</h2>
+      <table>
+        <thead>
+          <tr><th>Original</th><th>Type</th><th>Confidence</th><th>Fields</th><th>Saved as</th><th>By</th></tr>
+        </thead>
+        <tbody id="docs-body"></tbody>
+      </table>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

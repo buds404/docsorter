@@ -1,0 +1,55 @@
+# Starts DocSorter plus a free local AI model (Ollama).
+#   docker compose up -d
+#   docker compose exec ollama ollama pull llama3.2     # one-time model download
+# Then open http://localhost:8000
+services:
+  app:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DOCSORTER_OLLAMA_URL: http://ollama:11434
+    ports:
+      - "127.0.0.1:8000:8000"   # only reachable from this computer
+    volumes:
+      - ./data:/data
+    depends_on:
+      - ollama
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  watcher:
+    build: .
+    command: ["docsorter", "watch"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DOCSORTER_OLLAMA_URL: http://ollama:11434
+    volumes:
+      - ./data:/data
+    depends_on:
+      - ollama
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    # Not published to the host: only the app containers can reach it.
+    restart: unless-stopped
+
+volumes:
+  ollama:
