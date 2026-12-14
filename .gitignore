@@ -24,3 +24,8 @@ htmlcov/
 Thumbs.db
 .idea/
 .vscode/
+
+# Frontend (the built app is produced by `npm run build` or the Docker build)
+node_modules/
+src/docuflow/web/static/app/
+frontend/coverage/

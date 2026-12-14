@@ -18,6 +18,7 @@ Security notes:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import zipfile
@@ -28,6 +29,12 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from docuflow.errors import DocuFlowError
+
+# Tesseract starts one OpenMP thread per core for every page. Documents are already
+# processed in parallel by the worker pool, so extra threads only fight over the CPU
+# (two scans at once ran several times slower). One thread per Tesseract run is the
+# setting its authors recommend for parallel use. An explicit value is kept.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 logger = logging.getLogger(__name__)
 

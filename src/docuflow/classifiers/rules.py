@@ -126,6 +126,7 @@ def _currency(category: Category, text: str) -> FieldValue | None:
     return None
 
 
+_PAGE_MARKER = re.compile(r"^\[Page \d+\]\n", re.MULTILINE)
 _PERIOD_LINE = re.compile(r"^.*\b(statement\s+period|period)\b.*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -154,6 +155,7 @@ class RulesClassifier:
         }
 
     def classify(self, text: str) -> Classification:
+        text = _PAGE_MARKER.sub("", text)  # the page markers added for AI models
         ranked = sorted(self.score(text).items(), key=lambda kv: kv[1], reverse=True)
         (top_key, top), (_, second) = ranked[0], ranked[1]
 

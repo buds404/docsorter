@@ -187,3 +187,10 @@ def test_parse_money_and_currency():
 def test_field_value_model_limits():
     with pytest.raises(ValueError):
         FieldValue(key="x", confidence=1.5)
+
+
+def test_rules_ignore_page_markers_added_for_ai(samples):
+    doc = extract(samples["meeting_notes.txt"])
+    result = validate(RulesClassifier().classify(doc.for_ai(5000)), doc.page_texts)
+    assert result.fields["title"].value == "Team sync notes"
+    assert not result.fields["title"].uncertain

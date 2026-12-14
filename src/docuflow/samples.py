@@ -99,21 +99,27 @@ def _write_pdf(path: Path, text: str) -> None:
 
     pages = text.split("\f")
     count = len(pages)
-    # Objects: 1 catalog, 2 page tree, 3 font, then a (page, content) pair per page.
-    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(count))
+    # Objects: 1 catalog, 2 page tree, 3-4 fonts, then a (page, content) pair per page.
+    kids = " ".join(f"{5 + 2 * i} 0 R" for i in range(count))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         f"<< /Type /Pages /Kids [{kids}] /Count {count} >>".encode(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
     ]
     for i, page_text in enumerate(pages):
-        ops = ["BT", "/F1 11 Tf", "14 TL", "50 790 Td"]
-        ops += [f"({esc(line)}) Tj T*" for line in page_text.strip("\n").splitlines()]
+        title, *body = page_text.strip("\n").splitlines() or [""]
+        # Bold title, a thin rule under it, then the body text.
+        ops = ["BT", "/F2 17 Tf", "64 772 Td", f"({esc(title)}) Tj", "ET"]
+        ops += ["0.75 G", "0.6 w", "64 760 m 531 760 l S", "0 G"]
+        ops += ["BT", "/F1 11 Tf", "16 TL", "64 734 Td"]
+        ops += [f"({esc(line)}) Tj T*" for line in body]
         ops.append("ET")
         stream = "\n".join(ops).encode("latin-1", "replace")
         objects.append(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>".encode()
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
+            f"/Contents {6 + 2 * i} 0 R >>".encode()
         )
         objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
 
