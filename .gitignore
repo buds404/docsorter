@@ -24,3 +24,6 @@ htmlcov/
 Thumbs.db
 .idea/
 .vscode/
+
+# UI UX Pro Max skill ships its search data in data/; keep it tracked
+!/.claude/skills/ui-ux-pro-max/data/
