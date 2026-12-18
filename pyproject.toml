@@ -43,6 +43,8 @@ addopts = "-q"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Vendored third-party Claude skill; keep it byte-identical to upstream.
+extend-exclude = [".claude/skills/ui-ux-pro-max"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S"]
